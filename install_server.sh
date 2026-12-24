@@ -29,7 +29,7 @@ SYSTEMD_SERVICES_DIR="/etc/systemd/system"
 # Directory to store hysteria config file
 CONFIG_DIR="/etc/hysteria"
 
-# URLs of GitHub
+# URLs of GitHub - Updated to Hysteria 2
 REPO_URL="https://github.com/apernet/hysteria"
 API_BASE_URL="https://api.github.com/repos/apernet/hysteria"
 
@@ -666,18 +666,39 @@ tpl_hysteria_server_x_service() {
   tpl_hysteria_server_service_base '%i'
 }
 
-# /etc/hysteria/config.json
+# /etc/hysteria/config.json - Updated for Hysteria 2
 tpl_etc_hysteria_config_json() {
   cat << EOF
 {
   "listen": ":36712",
+  "tls": {
+    "cert": "/etc/hysteria/server.crt",
+    "key": "/etc/hysteria/server.key"
+  },
   "acme": {
     "domains": [
       "your.domain.com"
     ],
     "email": "your@email.com"
   },
-  "obfs": "8ZuA2Zpqhuk8yakXvMjDqEXBwY"
+  "auth": {
+    "type": "password",
+    "password": "your_password_here"
+  },
+  "masquerade": {
+    "type": "proxy",
+    "proxy": {
+      "url": "https://news.ycombinator.com/",
+      "rewriteHost": true
+    }
+  },
+  "bandwidth": {
+    "up": "1 gbps",
+    "down": "1 gbps"
+  },
+  "ignoreClientBandwidth": false,
+  "disableUDP": false,
+  "udpIdleTimeout": "60s"
 }
 EOF
 }
@@ -921,7 +942,7 @@ perform_install() {
     echo
     echo -e "What's next?"
     echo
-    echo -e "\t+ Check out the latest quick start guide at $(tblue)https://hysteria.network/docs/quick-start/$(treset)"
+    echo -e "\t+ Check out the latest quick start guide at $(tblue)https://v2.hysteria.network/docs/getting-started/$(treset)"
     echo -e "\t+ Edit server config file at $(tred)$CONFIG_DIR/config.json$(treset)"
     echo -e "\t+ Start your hysteria server with $(tred)systemctl start hysteria-server.service$(treset)"
     echo -e "\t+ Configure hysteria start on system boot with $(tred)systemctl enable hysteria-server.service$(treset)"
@@ -932,7 +953,7 @@ perform_install() {
     echo
     echo -e "$(tbold)Hysteria has been successfully update to $VERSION.$(treset)"
     echo
-    echo -e "Check out the latest changelog $(tblue)https://github.com/apernet/hysteria/blob/master/CHANGELOG.md$(treset)"
+    echo -e "Check out the latest changelog $(tblue)https://github.com/apernet/hysteria/releases$(treset)"
     echo
   fi
 }

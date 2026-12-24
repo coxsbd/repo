@@ -1,8 +1,8 @@
 #! /bin/sh
 #
-# squid3                Startup script for the SQUID HTTP proxy-cache.
+# squid                 Modern startup script for the SQUID HTTP proxy-cache.
 #
-# Version:      @(#)squid3.rc  1.0  07-Jul-2006  luigi@debian.org
+# Version:      @(#)squid.rc  2.0  2024  Updated for modern systems
 #
 ### BEGIN INIT INFO
 # Provides:          squid
@@ -16,11 +16,15 @@
 ### END INIT INFO
 
 NAME=squid
-DESC="Squid HTTP Proxy 3.x"
+DESC="Squid HTTP Proxy"
 DAEMON=/usr/sbin/squid
 PIDFILE=/var/run/$NAME.pid
 CONFIG=/etc/squid/squid.conf
 SQUID_ARGS="-YC -f $CONFIG"
+
+# Enhanced ulimit for modern systems
+ulimit -n 65536
+ulimit -u 32768
 
 [ ! -f /etc/default/squid ] || . /etc/default/squid
 
@@ -30,7 +34,7 @@ PATH=/bin:/usr/bin:/sbin:/usr/sbin
 
 [ -x $DAEMON ] || exit 0
 
-ulimit -n 65535
+# Removed duplicate ulimit - already set above
 
 find_cache_dir () {
         w="     " # space tab
