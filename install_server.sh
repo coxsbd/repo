@@ -683,7 +683,7 @@ tpl_etc_hysteria_config_json() {
   },
   "auth": {
     "type": "password",
-    "password": "your_password_here"
+    "password": "$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24)"
   },
   "masquerade": {
     "type": "proxy",
