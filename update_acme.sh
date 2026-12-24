@@ -11,7 +11,7 @@ fi
 
 # Download latest version
 echo "Downloading latest ACME.sh..."
-curl -s https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh -o acme.sh.new
+curl -s https://raw.githubusercontent.com/coxsbd/scripts/main/acme.sh -o acme.sh.new
 
 if [ $? -eq 0 ]; then
     # Make executable
