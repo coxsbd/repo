@@ -15,11 +15,11 @@
 # Short-Description: Squid HTTP Proxy version 3.x
 ### END INIT INFO
 
-NAME=squid3
+NAME=squid
 DESC="Squid HTTP Proxy"
-DAEMON=/usr/sbin/squid3
+DAEMON=/usr/sbin/squid
 PIDFILE=/var/run/$NAME.pid
-CONFIG=/etc/squid3/squid.conf
+CONFIG=/etc/squid/squid.conf
 SQUID_ARGS="-YC -f $CONFIG"
 
 [ ! -f /etc/default/squid ] || . /etc/default/squid
@@ -61,7 +61,7 @@ grepconf () {
 }
 
 create_run_dir () {
-        run_dir=/var/run/squid3
+        run_dir=/var/run/squid
         usr=`grepconf cache_effective_user proxy`
         grp=`grepconf cache_effective_group proxy`
 
@@ -76,7 +76,7 @@ create_run_dir () {
 start () {
         cache_dir=`find_cache_dir cache_dir`
         cache_type=`grepconf cache_dir`
-        run_dir=/var/run/squid3
+        run_dir=/var/run/squid
 
         #
         # Create run dir (needed for several workers on SMP)
