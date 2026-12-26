@@ -165,6 +165,24 @@ if id hysteria >/dev/null 2>&1; then
     fi
     chgrp "$hyst_group" "$f" 2>/dev/null && chmod 640 "$f" && { ok "$f -> 640 ${hyst_group}"; changed=1; }
   done
+  # Directory traverse: /etc/openvpn is 700 root:root on every deployed node, so a
+  # 640 key inside it is still unreachable for the service account.
+  for d in /etc/openvpn /etc/openvpn/login /etc/openvpn/easy-rsa /etc/openvpn/easy-rsa/keys; do
+    [ -d "$d" ] || continue
+    dmode=$(stat -c '%a' "$d" 2>/dev/null)
+    dgrp=$(stat -c '%G' "$d" 2>/dev/null)
+    if [ "$dmode" = "710" ] && [ "$dgrp" = "$hyst_group" ]; then
+      ok "$d is ${dmode} ${dgrp}"
+      continue
+    fi
+    warn "$d is ${dmode} ${dgrp} - ${hyst_group} cannot traverse into it"
+    if [ "$CHECK_ONLY" = "1" ]; then
+      echo "       would chgrp $hyst_group and chmod 710"
+      continue
+    fi
+    chgrp "$hyst_group" "$d" 2>/dev/null && chmod 710 "$d" && { ok "$d -> 710 ${hyst_group}"; changed=1; }
+  done
+
   # .auth.sh must stay executable for the service group, so it is handled apart
   auth="$CONFIG_DIR/.auth.sh"
   if [ -f "$auth" ] && [ "$(stat -c '%G' "$auth" 2>/dev/null)" != "$hyst_group" ]; then
