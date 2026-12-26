@@ -149,7 +149,7 @@ fi
 step "service account"
 if id hysteria >/dev/null 2>&1; then
   hyst_group=$(id -gn hysteria)
-  for f in "${key:-}" "${cert:-}" /etc/openvpn/login/config.sh "$CONFIG_DIR/config.sh"; do
+  for f in "${key:-}" "${cert:-}" /etc/openvpn/login/config.sh "$CONFIG_DIR/config.sh" "$CONFIG_DIR/db-base"; do
     [ -n "$f" ] || continue
     [ -f "$f" ] || continue
     mode=$(stat -c '%a' "$f" 2>/dev/null)
