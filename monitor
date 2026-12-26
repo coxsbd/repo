@@ -2,12 +2,24 @@
 MONITOR_LOG="/var/log/ainet-monitor.log"
 service=$1
 ip=$(curl -s ipinfo.io/ip)
-os="$(neofetch os)"; os="${os##*: }"
-distro="$(neofetch distro)"; distro="${distro##*: }"
-cpu="$(neofetch cpu --cpu_speed on --cpu_cores off)"; cpu="${cpu##*: }"
-memory="$(neofetch memory)"; memory="${memory##*: }"
-disk="$(neofetch disk)"; disk="${disk##*: }"
-uptime="$(neofetch uptime)"; uptime="${uptime##*: }"
+# neofetch is gone from newer releases (notably Ubuntu 24.04). Without a
+# fallback every os/cpu/memory/disk field is written blank, which is what the
+# panel then shows - so derive them from /proc and /etc/os-release instead.
+if command -v neofetch >/dev/null 2>&1; then
+  os="$(neofetch os)"; os="${os##*: }"
+  distro="$(neofetch distro)"; distro="${distro##*: }"
+  cpu="$(neofetch cpu --cpu_speed on --cpu_cores off)"; cpu="${cpu##*: }"
+  memory="$(neofetch memory)"; memory="${memory##*: }"
+  disk="$(neofetch disk)"; disk="${disk##*: }"
+  uptime="$(neofetch uptime)"; uptime="${uptime##*: }"
+else
+  os=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-$NAME}")
+  distro="$os"
+  cpu=$(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null | sed 's/^ *//')
+  memory=$(awk '/MemTotal/{printf "%dMiB", $2/1024}' /proc/meminfo 2>/dev/null)
+  disk=$(df -h / 2>/dev/null | awk 'NR==2{printf "%s / %s (%s)", $3, $2, $5}')
+  uptime=$(awk '{d=int($1/86400); h=int(($1%86400)/3600); m=int(($1%3600)/60); if (d) printf "%dd ", d; printf "%dh %dm", h, m}' /proc/uptime 2>/dev/null)
+fi
 bandwidth=$(vnstat --oneline | cut -d ";" -f 15)
 
 # --- Hysteria 5666 helpers -------------------------------------------------
