@@ -142,6 +142,43 @@ if [ -n "${cmd:-}" ]; then
   fi
 fi
 
+# ------------------------------------------- 4b. service-account access ------
+# The unit runs as User=hysteria, so a root-only key is invisible to it: as root
+# `[ -f ]` passes, the unit still dies with a TLS load error. Check ownership and
+# mode rather than readability.
+step "service account"
+if id hysteria >/dev/null 2>&1; then
+  hyst_group=$(id -gn hysteria)
+  for f in "${key:-}" "${cert:-}" /etc/openvpn/login/config.sh "$CONFIG_DIR/config.sh"; do
+    [ -n "$f" ] || continue
+    [ -f "$f" ] || continue
+    mode=$(stat -c '%a' "$f" 2>/dev/null)
+    grp=$(stat -c '%G' "$f" 2>/dev/null)
+    if [ "$mode" = "640" ] && [ "$grp" = "$hyst_group" ]; then
+      ok "$f is ${mode} ${grp}:${hyst_group}"
+      continue
+    fi
+    warn "$f is ${mode} $(stat -c '%U' "$f" 2>/dev/null):${grp} - hysteria cannot read it"
+    if [ "$CHECK_ONLY" = "1" ]; then
+      echo "       would chgrp $hyst_group and chmod 640"
+      continue
+    fi
+    chgrp "$hyst_group" "$f" 2>/dev/null && chmod 640 "$f" && { ok "$f -> 640 ${hyst_group}"; changed=1; }
+  done
+  # .auth.sh must stay executable for the service group, so it is handled apart
+  auth="$CONFIG_DIR/.auth.sh"
+  if [ -f "$auth" ] && [ "$(stat -c '%G' "$auth" 2>/dev/null)" != "$hyst_group" ]; then
+    warn "$auth is not owned by group ${hyst_group}; the service cannot execute it"
+    if [ "$CHECK_ONLY" = "1" ]; then
+      echo "       would chgrp $hyst_group and chmod 750"
+    else
+      chgrp "$hyst_group" "$auth" 2>/dev/null && chmod 750 "$auth" && { ok "$auth -> 750 ${hyst_group}"; changed=1; }
+    fi
+  fi
+else
+  warn "no 'hysteria' system user; the unit's User= line names another account - check it manually"
+fi
+
 # ------------------------------------------------------------- 5. firewall ---
 step "firewall udp/$port"
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
