@@ -33,6 +33,14 @@ CONFIG_DIR="/etc/hysteria"
 REPO_URL="https://github.com/apernet/hysteria"
 API_BASE_URL="https://api.github.com/repos/apernet/hysteria"
 
+# The :5666 stack runs the Hysteria v1 config shipped as coxsbd/scripts/config.json
+# (up_mbps / down_mbps / obfs / auth.mode). apernet/hysteria now redirects to
+# HyNetworks/hysteria and its releases/latest is app/v2.x, so an unpinned install
+# replaces the v1 binary with a v2 one. v2 cannot parse a v1 config, the unit exits
+# immediately and the panel shows "Hysteria UDP 5666 - INACTIVE".
+# v1 builds are frozen at v1.3.5, so that is the default unless you ask for v2.
+HYSTERIA_V1_VERSION="${HYSTERIA_V1_VERSION:-v1.3.5}"
+
 # curl command line flags.
 # To using a proxy, please specify ALL_PROXY in the environ variable, such like:
 # export ALL_PROXY=socks5h://192.0.2.1:1080
@@ -767,9 +775,46 @@ get_installed_version() {
   fi
 }
 
+# True when the config on disk speaks the Hysteria v1 schema. A v2 binary cannot
+# read it, so resolving "latest" (v2) against a v1 config silently kills the service.
+config_is_v1() {
+  [[ -f "$CONFIG_DIR/config.json" ]] || return 1
+  grep -qE '"(up_mbps|down_mbps|obfs)"' "$CONFIG_DIR/config.json"
+}
+
+# "1", "2" or "unknown" for a candidate binary.
+binary_major() {
+  local _out
+  _out=$("$1" -v 2>/dev/null | head -1 || true)
+  case "$_out" in
+    *app/v2*|*"v2."*) echo 2 ;;
+    *"v1."*) echo 1 ;;
+    *) echo unknown ;;
+  esac
+}
+
+# Refuse to put an incompatible binary in place; explain how to proceed instead.
+assert_binary_matches_config() {
+  local _file="$1" _major
+  config_is_v1 || return 0
+  _major=$(binary_major "$_file")
+  if [[ "$_major" == "2" ]]; then
+    error "Refusing to install a Hysteria v2 binary over the v1 config at $CONFIG_DIR/config.json."
+    error "v2 cannot parse 'up_mbps'/'obfs'/'auth.mode', so hysteria-server would exit and udp/5666 would stay dead."
+    error "Either pass --version $HYSTERIA_V1_VERSION, or convert $CONFIG_DIR/config.json to the v2 schema first and update every client."
+    return 1
+  fi
+  return 0
+}
+
 get_latest_version() {
   if [[ -n "$VERSION" ]]; then
     echo "$VERSION"
+    return
+  fi
+
+  if config_is_v1; then
+    echo "$HYSTERIA_V1_VERSION"
     return
   fi
 
@@ -842,6 +887,8 @@ perform_install_hysteria_binary() {
   if [[ -n "$LOCAL_FILE" ]]; then
     note "Performing local install: $LOCAL_FILE"
 
+    assert_binary_matches_config "$LOCAL_FILE" || exit 14
+
     echo -ne "Installing hysteria executable ... "
     
     if install -Dm755 "$LOCAL_FILE" "$EXECUTABLE_INSTALL_PATH"; then
@@ -859,6 +906,9 @@ perform_install_hysteria_binary() {
     rm -f "$_tmpfile"
     exit 11
   fi
+
+  chmod 755 "$_tmpfile" 2>/dev/null || true
+  assert_binary_matches_config "$_tmpfile" || { rm -f "$_tmpfile"; exit 14; }
 
   echo -ne "Installing hysteria executable ... "
 
@@ -907,6 +957,33 @@ perform_install_hysteria_home_legacy() {
   fi
 }
 
+# "Active" is not the same as "serving": report the udp port the config listens on
+# so an INACTIVE/unbound 5666 is visible at install time instead of in the panel.
+verify_service_listening() {
+  if [[ "x$FORCE_NO_SYSTEMD" == "x2" ]]; then
+    return 0
+  fi
+
+  local _port _state
+  _port=$(grep -oE '"listen"[[:space:]]*:[[:space:]]*"[^"]*"' "$CONFIG_DIR/config.json" 2>/dev/null \
+    | grep -oE '[0-9]+' | head -1)
+  _port="${_port:-5666}"
+  _state=$(systemctl is-active hysteria-server.service 2>/dev/null)
+
+  if [[ "$_state" != "active" ]]; then
+    warning "hysteria-server is '${_state:-unknown}' after install: journalctl -u hysteria-server -n 30"
+    return 1
+  fi
+
+  if command -v ss >/dev/null 2>&1 && ! ss -lun 2>/dev/null | grep -qE ":${_port}([^0-9]|$)"; then
+    warning "hysteria-server is active but nothing is listening on udp/${_port}"
+    return 1
+  fi
+
+  echo "hysteria-server active, listening on udp/${_port}"
+  return 0
+}
+
 perform_install() {
   local _is_frash_install
   if ! is_hysteria_installed; then
@@ -949,6 +1026,7 @@ perform_install() {
     echo
   else
     restart_running_services
+    verify_service_listening || true
 
     echo
     echo -e "$(tbold)Hysteria has been successfully update to $VERSION.$(treset)"

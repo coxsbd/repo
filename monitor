@@ -9,6 +9,29 @@ disk="$(neofetch disk)"; disk="${disk##*: }"
 uptime="$(neofetch uptime)"; uptime="${uptime##*: }"
 bandwidth=$(vnstat --oneline | cut -d ";" -f 15)
 
+# --- Hysteria 5666 helpers -------------------------------------------------
+# Hysteria speaks QUIC over UDP. `netstat -natp` lists TCP sockets only, so the
+# old counters reported 0 online users even with clients connected on 5666, and
+# a unit that is "active" while nothing is bound still looked up.
+[ -f /root/.ports ] && . /root/.ports 2>/dev/null
+
+hysteria_sessions() {
+  local port="${hysteria_port:-5666}"
+  { ss -uanp 2>/dev/null || netstat -anup 2>/dev/null; } \
+    | grep -i hysteria \
+    | awk -v p=":${port}" '$0 ~ (p "[^0-9]|" p "$") { if ($5 !~ /\*$/) c++ } END { print c+0 }'
+}
+
+hysteria_state() {
+  local port="${hysteria_port:-5666}"
+  systemctl is-active --quiet hysteria-server.service 2>/dev/null || { echo "inactive"; return; }
+  if command -v ss >/dev/null 2>&1 && ! ss -lun 2>/dev/null | grep -qE ":${port}([^0-9]|$)"; then
+    echo "inactive"
+    return
+  fi
+  echo "active"
+}
+
 if [[ $service == "ssh" ]];
 then
 ssh=$(systemctl is-active sshd)
@@ -49,9 +72,9 @@ echo $output
 
 elif [[ $service == "hysteria" ]];
 then
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 squid=$(systemctl is-active squid)
-total_hysteria=$(netstat -natp | awk "/$ip:53/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 . /root/.ports
 . /root/.db-base
 
@@ -90,14 +113,14 @@ elif [[ $service == "openvpn" ]];
 then
 tcpovpn=$(systemctl is-active openvpn@server2.service)
 udpovpn=$(systemctl is-active openvpn@server.service)
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 squid=$(systemctl is-active squid)
 ssl=$(systemctl is-active stunnel4)
 socket=$((echo >/dev/tcp/localhost/80) &>/dev/null && echo "active" || echo "inactive")
 tcpusers=$(sed -n -e '/^ROUTING_TABLE/p' /etc/openvpn/server/tcpclient.log | wc -l)
 udpusers=$(sed -n -e '/^ROUTING_TABLE/p' /etc/openvpn/server/udpclient.log | wc -l)
 totalovpn=$((tcpusers + udpusers))
-total_hysteria=$(netstat -natp | awk "/$ip:53/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 . /root/.ports
 . /etc/openvpn/login/config.sh
 
@@ -130,7 +153,7 @@ elif [[ $service == "aio" ]];
 then
 tcpovpn=$(systemctl is-active openvpn@server2.service)
 udpovpn=$(systemctl is-active openvpn@server.service)
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 xray=$(systemctl is-active xray.service)
 slowdns=$(systemctl is-active server-sldns.service)
 sshd=$(systemctl is-active sshd)
@@ -148,7 +171,7 @@ total_socket2=$(netstat -natp | awk "/$ip:8001/ && /ESTABLISHED/ && /python/" | 
 total_socket3=$(netstat -natp | awk "/$ip:8002/ && /ESTABLISHED/ && /python/" | wc -l)
 total_sshssl=$(netstat -natp | awk "/$ip:445/ && /ESTABLISHED/ && /stunnel4/" | wc -l)
 totalssh=$((total_sshd + total_dropbear + total_socket1 + total_socket2 + total_socket3 + total_sshssl))
-total_hysteria=$(netstat -natp | awk "/$ip:53/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 . /root/.ports
 . /etc/openvpn/login/config.sh
 
@@ -157,13 +180,13 @@ mysql -u $USER -p$PASS -D $DB -h $HOST -e "UPDATE server_list SET cpu_model='$cp
 elif [[ $service == "openconnect" ]];
 then
 ocserv=$(systemctl is-active ocserv)
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 squid=$(systemctl is-active squid)
 ssl=$(systemctl is-active stunnel4)
 socket=$((echo >/dev/tcp/localhost/80) &>/dev/null && echo "active" || echo "inactive")
 #totalocserv=$(echo $(occtl -j -n  show users) | jq ". | length")
 totalocserv=$(netstat -natp | awk "/$ip:1194/ && /ESTABLISHED/ && /ocserv/" | wc -l)
-total_hysteria=$(netstat -natp | awk "/$ip:53/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 . /root/.ports
 . /root/.db-base
 
@@ -194,12 +217,12 @@ mysql -u $DB_USER -p$DB_PASS -D $DB_NAME -h $DB_HOST -e "UPDATE server_list SET 
 elif [[ $service == "openconnect" ]];
 then
 ocserv=$(systemctl is-active ocserv)
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 squid=$(systemctl is-active squid)
 ssl=$(systemctl is-active stunnel4)
 socket=$((echo >/dev/tcp/localhost/80) &>/dev/null && echo "active" || echo "inactive")
 totalocserv=$(echo $(occtl -j -n  show users) | jq ". | length")
-total_hysteria=$(netstat -natp | awk "/$ip:53/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 . /root/.ports
 
 output=$(cat <<EOF

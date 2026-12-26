@@ -1,6 +1,60 @@
 #!/bin/bash
-if [ "$(systemctl is-active hysteria-server.service)" = failed ];
-then
-service hysteria-server restart
-systemctl restart hysteria-server
+# hysteria-server watchdog (udp/5666 stack).
+#
+# The previous version restarted the unit only when `systemctl is-active`
+# returned exactly "failed". A unit that exits on a bad config, or that is
+# between restart attempts, lands in "inactive"/"activating" instead, which is
+# the state the panel renders as INACTIVE - so nothing ever brought it back.
+#
+# This version:
+#   * restarts on any non-active state, not just "failed"
+#   * clears a failed state first, otherwise start is refused
+#   * checks that udp/5666 is actually bound, not just that the unit is active
+#   * writes why it acted to /var/log/hysteria-watchdog.log (journal fallback)
+
+UNIT="hysteria-server.service"
+PORT="${HYSTERIA_PORT:-5666}"
+LOG="/var/log/hysteria-watchdog.log"
+
+log() {
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG" 2>/dev/null
+}
+
+listening() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -lun 2>/dev/null | grep -qE ":${PORT}([^0-9]|$)"
+  else
+    netstat -lun 2>/dev/null | grep -qE ":${PORT}([^0-9]|$)"
+  fi
+}
+
+state=$(systemctl is-active "$UNIT" 2>/dev/null)
+
+if [ "$state" != "active" ]; then
+  log "unit is '${state:-unknown}' - restarting"
+  systemctl reset-failed "$UNIT" >/dev/null 2>&1
+  systemctl restart "$UNIT" >/dev/null 2>&1
+  sleep 2
+  state=$(systemctl is-active "$UNIT" 2>/dev/null)
+  if [ "$state" != "active" ]; then
+    log "restart did not recover the unit (now '${state:-unknown}'); last journal lines:"
+    journalctl -u "$UNIT" -n 20 --no-pager >>"$LOG" 2>/dev/null
+    exit 1
+  fi
 fi
+
+# An active unit can still be useless: if it is running a Hysteria v2 binary on
+# a v1 config it exits, and if it bound another port the panel's 5666 probe
+# fails. Restart once and report.
+if ! listening; then
+  log "unit active but nothing listening on udp/$PORT - restarting"
+  systemctl restart "$UNIT" >/dev/null 2>&1
+  sleep 2
+  if ! listening; then
+    log "udp/$PORT still not bound after restart; last journal lines:"
+    journalctl -u "$UNIT" -n 20 --no-pager >>"$LOG" 2>/dev/null
+    exit 1
+  fi
+fi
+
+exit 0

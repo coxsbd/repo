@@ -10,6 +10,29 @@ disk="$(neofetch disk)"; disk="${disk##*: }"
 uptime="$(neofetch uptime)"; uptime="${uptime##*: }"
 bandwidth=$(vnstat --oneline | cut -d ";" -f 15)
 
+# --- Hysteria 5666 helpers -------------------------------------------------
+# Hysteria speaks QUIC over UDP. `netstat -natp` lists TCP sockets only, so the
+# old counters reported 0 online users even with clients connected on 5666, and
+# a unit that is "active" while nothing is bound still looked up.
+[ -f /root/.ports ] && . /root/.ports 2>/dev/null
+
+hysteria_sessions() {
+  local port="${hysteria_port:-5666}"
+  { ss -uanp 2>/dev/null || netstat -anup 2>/dev/null; } \
+    | grep -i hysteria \
+    | awk -v p=":${port}" '$0 ~ (p "[^0-9]|" p "$") { if ($5 !~ /\*$/) c++ } END { print c+0 }'
+}
+
+hysteria_state() {
+  local port="${hysteria_port:-5666}"
+  systemctl is-active --quiet hysteria-server.service 2>/dev/null || { echo "inactive"; return; }
+  if command -v ss >/dev/null 2>&1 && ! ss -lun 2>/dev/null | grep -qE ":${port}([^0-9]|$)"; then
+    echo "inactive"
+    return
+  fi
+  echo "active"
+}
+
 if [[ $service == "ssh" ]];
 then
 sshd=$(systemctl is-active sshd)
@@ -28,9 +51,9 @@ mysql --skip-ssl -u $USER -p$PASS -D $DB -h $HOST -e "UPDATE server_list SET cpu
 
 elif [[ $service == "hysteria" ]];
 then
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 squid=$(systemctl is-active squid)
-total_hysteria=$(netstat -natp | awk "/$ip:5666/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 . /root/.ports
 . /root/.db-base
 
@@ -84,7 +107,7 @@ elif [[ $service == "openvpn" ]];
 then
 tcpovpn=$(systemctl is-active openvpn@server2.service)
 udpovpn=$(systemctl is-active openvpn@server.service)
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 squid=$(systemctl is-active squid)
 ssl=$(systemctl is-active stunnel4)
 socket=$((echo >/dev/tcp/localhost/80) &>/dev/null && echo "active" || echo "inactive")
@@ -95,7 +118,7 @@ socket=$((echo >/dev/tcp/localhost/80) &>/dev/null && echo "active" || echo "ina
 tcpusers=$(netstat -natp | grep -E ":${tcp_port}\b.*ESTABLISHED" | wc -l)
 udpusers=$(netstat -natp | grep -E ":${udp_port}\b.*ESTABLISHED" | wc -l)
 totalovpn=$((tcpusers + udpusers))
-total_hysteria=$(netstat -natp | awk "/$ip:5666/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 
 mysql --skip-ssl -u $USER -p$PASS -D $DB -h $HOST -e "UPDATE server_list SET cpu_model='$cpu', distro='$distro', memory='$memory', uptime='$uptime', disk='$disk', bandwidth='$bandwidth', os='$os', proto='$service', tcpssl='$tcp_ssl_port', udpssl='$udp_ssl_port', tcp_status='$tcpovpn', hysteria_status='$udphysteria', udp_status='$udpovpn', ssl_status='$ssl', squid_status='$squid', socket_status='$socket', tcp='$tcp_port', udp='$udp_port', hysteria_port='$hysteria_port', squid='$squid_port', socket='$socket_port', online='$totalovpn', hysteria_online='$total_hysteria' WHERE server_ip='$ip' "
 
@@ -105,7 +128,7 @@ then
 . /etc/openvpn/login/config.sh
 tcpovpn=$(systemctl is-active openvpn@server2.service)
 udpovpn=$(systemctl is-active openvpn@server.service)
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 xray=$(systemctl is-active xray.service)
 slowdns=$(systemctl is-active server-sldns.service)
 sshd=$(systemctl is-active sshd)
@@ -133,12 +156,12 @@ mysql --skip-ssl -u $USER -p$PASS -D $DB -h $HOST -e "UPDATE server_list SET cpu
 elif [[ $service == "openconnect" ]];
 then
 ocserv=$(systemctl is-active ocserv)
-udphysteria=$(systemctl is-active hysteria-server.service)
+udphysteria=$(hysteria_state)
 squid=$(systemctl is-active squid)
 ssl=$(systemctl is-active stunnel4)
 socket=$((echo >/dev/tcp/localhost/80) &>/dev/null && echo "active" || echo "inactive")
 totalocserv=$(netstat -natp | awk "/$ip:1194/ && /ESTABLISHED/ && /ocserv/" | wc -l)
-total_hysteria=$(netstat -natp | awk "/$ip:5666/ && /ESTABLISHED/ && /hysteria/" | wc -l)
+total_hysteria=$(hysteria_sessions)
 . /root/.ports
 . /root/.db-base
 mysql --skip-ssl -u $DB_USER -p$DB_PASS -D $DB_NAME -h $DB_HOST -e "UPDATE server_list SET cpu_model='$cpu', distro='$distro', memory='$memory', uptime='$uptime', disk='$disk', bandwidth='$bandwidth', os='$os', proto='$service', tcpssl='$tcp_ssl_port', udpssl='$udp_ssl_port', tcp_status='$ocserv', hysteria_status='$udphysteria', udp_status='$ocserv', ssl_status='$ssl', squid_status='$squid', socket_status='$socket', tcp='$tcp_port', udp='$udp_port', hysteria_port='$hysteria_port', squid_port='$squid_port', socket='$socket_port', online='$totalocserv', hysteria_online='$total_hysteria' WHERE server_ip='$ip' "
