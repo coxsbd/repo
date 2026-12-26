@@ -79,7 +79,11 @@ update_hysteria() {
     
     if [ -f "install_server.sh" ]; then
         chmod +x install_server.sh
-        ./install_server.sh
+        # A bare `./install_server.sh` means "install the latest release", and the
+        # latest release is now Hysteria v2 (app/v2.x). The :5666 stack runs a v1
+        # config, which v2 cannot parse, so that call is what left the service
+        # INACTIVE. Pin the v1 line instead.
+        ./install_server.sh install --version "${HYSTERIA_V1_VERSION:-v1.3.5}"
         log_success "Hysteria updated successfully"
     else
         log_warning "Hysteria install script not found"
