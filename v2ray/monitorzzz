@@ -1,13 +1,33 @@
 #!/bin/bash
 service=$1
 ip=$(curl -s https://api.ipify.org)
+MONITOR_LOG="/var/log/ainet-monitor.log"
+
+if command -v neofetch >/dev/null 2>&1; then
 os="$(neofetch os)";         os="${os##*: }"
 distro="$(neofetch distro)";   distro="${distro##*: }"
 cpu="$(neofetch cpu --cpu_speed on --cpu_cores off)"; cpu="${cpu##*: }"
 memory="$(neofetch memory)";   memory="${memory##*: }"
 disk="$(neofetch disk)";       disk="${disk##*: }"
 uptime="$(neofetch uptime)";   uptime="${uptime##*: }"
-bandwidth=$(vnstat --oneline | cut -d ";" -f 15)
+else
+os=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-$NAME}")
+distro="$os"
+cpu=$(awk -F: '/model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null | sed 's/^ *//')
+memory=$(awk '/MemTotal/{printf "%dMiB", $2/1024}' /proc/meminfo 2>/dev/null)
+disk=$(df -h / 2>/dev/null | awk 'NR==2{printf "%s / %s (%s)", $3, $2, $5}')
+uptime=$(awk '{d=int($1/86400); h=int(($1%86400)/3600); m=int(($1%3600)/60); if (d) printf "%dd ", d; printf "%dh %dm", h, m}' /proc/uptime 2>/dev/null)
+fi
+bandwidth=$( (vnstat --oneline 2>/dev/null || true) | cut -d ";" -f 15)
+
+# hysteria speaks QUIC over UDP: netstat -natp lists TCP only, and an active
+# unit is not the same as a bound udp port.
+hysteria_sessions() {
+  local port="${hysteria_port:-5666}"
+  { ss -uanp 2>/dev/null || netstat -anup 2>/dev/null; } \
+    | grep -i hysteria \
+    | awk -v p=":${port}" '$0 ~ (p "[^0-9]|" p "$") { if ($5 !~ /\*$/) c++ } END { print c+0 }'
+}
 
 if [[ $service == "ssh" ]]; then
     ssh=$(systemctl is-active sshd)
@@ -50,15 +70,16 @@ EOF
 elif [[ $service == "hysteria" ]]; then
     udphysteria=$(systemctl is-active hysteria-server.service)
     squid=$(systemctl is-active squid)
-    
+
     [ -f /root/.ports ] && . /root/.ports
     [ -f /root/.db-base ] && . /root/.db-base
 
-    if [ "$udphysteria" = "active" ]; then
-        total_hysteria=1
+    if [ "$udphysteria" = "active" ] && ss -lun 2>/dev/null | grep -qE ":${hysteria_port:-5666}([^0-9]|$)"; then
+        udphysteria="active"
     else
-        total_hysteria=0
+        udphysteria="inactive"
     fi
+    total_hysteria=$(hysteria_sessions)
 
     output=$(cat <<EOF
 {
@@ -78,4 +99,17 @@ elif [[ $service == "hysteria" ]]; then
 EOF
 )
 
-    mysql -u "$DB_USER" -p"$DB_PASS" -D "$DB_NAME" -h "$DB_HOST" -e "UPDATE server_list SET cpu_model='$cpu', distro='$distro', memory='$memory', uptime='$uptime', disk='$disk', bandwidth='$bandwid[...
+    echo "$output"
+
+    # This file ended mid-statement ("bandwidth='$bandwid[..."), so bash could
+    # never parse it and /etc/.monitor never ran on xray nodes. The column list
+    # below matches the sibling monitorz.
+    mysql -u "$DB_USER" -p"$DB_PASS" -D "$DB_NAME" -h "$DB_HOST" -e "UPDATE server_list SET cpu_model='$cpu', distro='$distro', memory='$memory', uptime='$uptime', disk='$disk', bandwidth='$bandwidth', os='$os', proto='$service', hysteria_status='$udphysteria', squid_status='$squid', hysteria_port='$hysteria_port', squid_port='$squid_port', hysteria_online='$total_hysteria' WHERE server_ip='$ip'" 2>/dev/null || printf '%s %s: server_list update failed\n' "$(date -u +%FT%TZ)" "${service:-monitor}" >>"$MONITOR_LOG"
+
+else
+    # xray nodes run "/etc/.monitor xray": no branch here ever matched, and the
+    # xray_status column was therefore never written. Use monitorz, which has an
+    # xray branch.
+    echo "monitorzzz: no handler for service '$service'; use monitorz on xray nodes" >&2
+    exit 1
+fi
